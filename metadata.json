@@ -1,0 +1,6 @@
+{
+  "name": "ARVORA.20",
+  "description": "For minds yet to awaken. A centralized student-discovery platform helping schools discover interests, guide learning journeys, and track individual student growth.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
