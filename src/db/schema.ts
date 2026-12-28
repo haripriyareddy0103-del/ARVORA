@@ -473,3 +473,33 @@ export const publicInquiries = pgTable('public_inquiries', {
   status: text('status').notNull().default('New'), // New | Reviewed | Contacted | Archived
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
+
+// 25. Owner Portal CMS Content
+export const ownerPortalContent = pgTable('owner_portal_content', {
+  id: text('id').primaryKey(),
+  title: text('title').notNull(),
+  slug: text('slug').notNull().unique(),
+  category: text('category').notNull().default('Announcement'),
+  summary: text('summary').notNull().default(''),
+  body: text('body').notNull(),
+  isPublished: boolean('is_published').notNull().default(false),
+  publishedAt: timestamp('published_at', { withTimezone: true }),
+  authorEmail: text('author_email'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+// 26. Owner Portal Site Settings (singleton row id = 1)
+export const ownerPortalSiteSettings = pgTable('owner_portal_site_settings', {
+  id: integer('id').primaryKey(),
+  siteName: text('site_name').notNull().default('ARVORA.20'),
+  tagline: text('tagline').notNull().default('For minds yet to awaken.'),
+  supportEmail: text('support_email').notNull().default(''),
+  publicSiteUrl: text('public_site_url').notNull().default(''),
+  footerText: text('footer_text').notNull().default('ARVORA.20 — Discover · Explore · Grow'),
+  contactFormEnabled: boolean('contact_form_enabled').notNull().default(true),
+  maintenanceMode: boolean('maintenance_mode').notNull().default(false),
+  updatedBy: text('updated_by'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+

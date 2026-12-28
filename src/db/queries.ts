@@ -639,7 +639,7 @@ export async function createStudentRecord(input: {
   email?: string;
   grade: number;
   age?: number | null;
-  primaryInterestId: number;
+  primaryInterestId?: number | null;
   additionalInterestIds?: number[];
   enjoymentNote?: string;
   exploreNote?: string;
@@ -654,6 +654,7 @@ export async function createStudentRecord(input: {
   try {
     const studentCode = await generateUniqueStudentCode();
     const consentStatus = input.consentGranted ? 'Granted' : 'Pending';
+    const primaryId = input.primaryInterestId && input.primaryInterestId > 0 ? input.primaryInterestId : null;
 
     const [created] = await db
       .insert(students)
@@ -664,7 +665,7 @@ export async function createStudentRecord(input: {
         email: input.email?.trim().toLowerCase() || null,
         grade: input.grade,
         age: input.age ?? null,
-        primaryInterestId: input.primaryInterestId,
+        primaryInterestId: primaryId,
         enjoymentNote: input.enjoymentNote?.trim() || null,
         exploreNote: input.exploreNote?.trim() || null,
         aspirations: input.aspirations?.trim() || null,
@@ -678,7 +679,7 @@ export async function createStudentRecord(input: {
       .returning();
 
     const uniqueInterests = Array.from(
-      new Set([input.primaryInterestId, ...(input.additionalInterestIds ?? [])])
+      new Set([...(primaryId ? [primaryId] : []), ...(input.additionalInterestIds ?? [])])
     );
 
     if (uniqueInterests.length > 0) {
@@ -686,42 +687,44 @@ export async function createStudentRecord(input: {
         uniqueInterests.map((interestId) => ({
           studentId: created.id,
           interestId,
-          isPrimary: interestId === input.primaryInterestId,
+          isPrimary: primaryId !== null && interestId === primaryId,
           discoveryReason:
-            interestId === input.primaryInterestId
+            primaryId !== null && interestId === primaryId
               ? input.enjoymentNote?.trim() || 'Shared during registration'
               : null,
         }))
       );
     }
 
-    // Create initial flexible Discovery learning journey
-    const [interestRow] = await db
-      .select({ name: interests.name })
-      .from(interests)
-      .where(eq(interests.id, input.primaryInterestId))
-      .limit(1);
+    // Create initial flexible Discovery learning journey when an interest is selected
+    if (primaryId !== null) {
+      const [interestRow] = await db
+        .select({ name: interests.name })
+        .from(interests)
+        .where(eq(interests.id, primaryId))
+        .limit(1);
 
-    const [journey] = await db
-      .insert(learningJourneys)
-      .values({
-        studentId: created.id,
-        interestId: input.primaryInterestId,
-        title: `${interestRow?.name ?? 'Interest'} Discovery Path`,
-        currentStage: 'Discovery',
-        status: 'Active',
-        nextRecommendedAction: 'Coordinator welcome conversation and starter activity',
-      })
-      .returning();
+      const [journey] = await db
+        .insert(learningJourneys)
+        .values({
+          studentId: created.id,
+          interestId: primaryId,
+          title: `${interestRow?.name ?? 'Interest'} Discovery Path`,
+          currentStage: 'Discovery',
+          status: 'Active',
+          nextRecommendedAction: 'Coordinator welcome conversation and starter activity',
+        })
+        .returning();
 
-    await db.insert(journeyMilestones).values({
-      journeyId: journey.id,
-      stage: 'Discovery',
-      title: 'Initial Interest Profile Recorded',
-      description: 'Captured student curiosity, enjoyment notes, and exploration goal.',
-      status: 'Completed',
-      completedAt: new Date(),
-    });
+      await db.insert(journeyMilestones).values({
+        journeyId: journey.id,
+        stage: 'Discovery',
+        title: 'Initial Interest Profile Recorded',
+        description: 'Captured student curiosity profile and started guided discovery.',
+        status: 'Completed',
+        completedAt: new Date(),
+      });
+    }
 
     if (input.guardianName?.trim()) {
       const [guardian] = await db

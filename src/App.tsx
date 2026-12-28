@@ -13,9 +13,12 @@ import { WelcomeHub, type StudentSessionData } from './components/WelcomeHub.tsx
 import { StudentPortal } from './components/StudentPortal.tsx';
 import { PublicStudentRegister } from './components/PublicStudentRegister.tsx';
 import { AdminShell } from './components/AdminShell.tsx';
+import { OwnerPortalApp } from './owner/OwnerPortalApp.tsx';
+
+type AppMode = 'owner' | 'welcome' | 'student' | 'register' | 'admin';
 
 function parseLocationPath(pathname: string): {
-  mode: 'welcome' | 'register' | 'admin';
+  mode: AppMode;
   schoolSlug?: string;
 } {
   const clean = pathname.replace(/\/+$/, '') || '/';
@@ -26,12 +29,15 @@ function parseLocationPath(pathname: string): {
   if (clean === '/admin' || clean.startsWith('/admin/')) {
     return { mode: 'admin' };
   }
+  if (clean === '/owner' || clean.startsWith('/owner/')) {
+    return { mode: 'owner' };
+  }
   return { mode: 'welcome' };
 }
 
 export default function App() {
   const initial = parseLocationPath(window.location.pathname);
-  const [mode, setMode] = useState<'welcome' | 'student' | 'register' | 'admin'>(initial.mode);
+  const [mode, setMode] = useState<AppMode>(initial.mode);
   const [schoolSlug, setSchoolSlug] = useState<string>(initial.schoolSlug || '');
 
   const [authReady, setAuthReady] = useState(false);
@@ -93,11 +99,11 @@ export default function App() {
       const res = await authFetch('/api/auth/me');
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Could not verify your account.');
-      if (data.profile?.role !== 'super_admin') {
+      if (!['super_admin', 'school_coordinator'].includes(data.profile?.role)) {
         await logOut();
         setProfile(null);
         throw new Error(
-          'Only the 2 Main Admins and authorized 5 Admins can sign in here.'
+          'Only authorized Main Admins, Central Admins, or School Admins can sign in here.'
         );
       }
       setProfile(data.profile);
@@ -142,7 +148,7 @@ export default function App() {
     await logOut();
     setProfile(null);
     setMode('welcome');
-    pushPath('/');
+    pushPath('/platform');
   };
 
   const handleStudentAuthenticated = (session: StudentSessionData) => {
@@ -155,7 +161,7 @@ export default function App() {
   const handleStudentSignOut = () => {
     setStudentSession(null);
     setMode('welcome');
-    pushPath('/');
+    pushPath('/platform');
   };
 
   const openRegister = (slug: string) => {
@@ -164,13 +170,24 @@ export default function App() {
     pushPath(`/register/${encodeURIComponent(slug)}`);
   };
 
+  if (mode === 'owner') {
+    return (
+      <OwnerPortalApp
+        onOpenExistingSite={() => {
+          setMode('welcome');
+          pushPath('/platform');
+        }}
+      />
+    );
+  }
+
   if (mode === 'register' && schoolSlug) {
     return (
       <PublicStudentRegister
         schoolSlug={schoolSlug}
         onNavigateHome={() => {
           setMode('welcome');
-          pushPath('/');
+          pushPath('/platform');
         }}
       />
     );
@@ -194,7 +211,7 @@ export default function App() {
         </div>
       );
     }
-    if (profile && profile.role === 'super_admin') {
+    if (profile && ['super_admin', 'school_coordinator'].includes(profile.role)) {
       return (
         <AdminShell
           profile={profile}
@@ -216,10 +233,14 @@ export default function App() {
       adminAuthLoading={authLoading}
       adminAuthError={authError}
       onStudentAuthenticated={handleStudentAuthenticated}
-      hasAdminProfile={profile?.role === 'super_admin'}
+      hasAdminProfile={Boolean(profile && ['super_admin', 'school_coordinator'].includes(profile.role))}
       onEnterAdmin={() => {
         setMode('admin');
         pushPath('/admin');
+      }}
+      onOpenOwnerPortal={() => {
+        setMode('owner');
+        pushPath('/owner');
       }}
     />
   );

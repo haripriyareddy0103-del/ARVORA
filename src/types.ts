@@ -18,6 +18,8 @@ export interface ProfileDTO {
   avatarUrl: string | null;
   isMainAdmin?: boolean;
   mainAdminSlot?: number | null;
+  assignedSchoolId?: number | null;
+  assignedSchoolName?: string | null;
 }
 
 export interface InterestDTO {

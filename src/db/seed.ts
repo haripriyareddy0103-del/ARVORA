@@ -24,6 +24,7 @@ import {
   studentSubmissions,
   teamMembers,
 } from './schema.ts';
+import { ensureTelanganaSchoolsSeeded } from './telanganaSchools.ts';
 
 let seedPromise: Promise<void> | null = null;
 
@@ -111,7 +112,7 @@ async function ensureFiveMainAdmins(): Promise<void> {
   let current = superAdmins.length;
   for (const m of existing) {
     if (current >= 5) break;
-    if (m.role !== 'super_admin') {
+    if (m.role !== 'super_admin' && m.role !== 'school_coordinator') {
       await db
         .update(teamMembers)
         .set({ role: 'super_admin', status: 'Active', updatedAt: new Date() })
@@ -153,6 +154,7 @@ async function runIdempotentSeed(): Promise<void> {
     await ensureTwoMainAdmins();
     await ensureFiveMainAdmins();
     await ensureStudentEmails();
+    await ensureTelanganaSchoolsSeeded();
     return;
   }
 
@@ -904,6 +906,8 @@ async function runIdempotentSeed(): Promise<void> {
       status: 'Reviewed',
     },
   ]);
+
+  await ensureTelanganaSchoolsSeeded();
 
   console.log('ARVORA.20 sample seed completed.');
 }

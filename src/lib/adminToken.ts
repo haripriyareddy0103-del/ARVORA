@@ -8,10 +8,34 @@ const ADMIN_SESSION_SECRET =
 export interface AdminTokenPayload {
   email: string;
   fullName: string;
-  role: 'super_admin';
+  role: 'super_admin' | 'school_coordinator';
   isMainAdmin: boolean;
   mainAdminSlot: number | null;
+  assignedSchoolId?: number | null;
+  assignedSchoolName?: string | null;
   exp: number;
+}
+
+export interface OwnerTokenPayload {
+  email: string;
+  fullName: string;
+  role: 'owner';
+  slotNumber: number;
+  exp: number;
+}
+
+function hmacSign(encoded: string): string {
+  return crypto
+    .createHmac('sha256', ADMIN_SESSION_SECRET)
+    .update(encoded)
+    .digest('base64url');
+}
+
+function verifyHmac(encoded: string, sig: string): boolean {
+  const expected = hmacSign(encoded);
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 export function signAdminToken(payload: Omit<AdminTokenPayload, 'exp'>): string {
@@ -20,29 +44,49 @@ export function signAdminToken(payload: Omit<AdminTokenPayload, 'exp'>): string 
     exp: Date.now() + 24 * 60 * 60 * 1000,
   };
   const encoded = Buffer.from(JSON.stringify(full)).toString('base64url');
-  const sig = crypto
-    .createHmac('sha256', ADMIN_SESSION_SECRET)
-    .update(encoded)
-    .digest('base64url');
-  return `adm.${encoded}.${sig}`;
+  return `adm.${encoded}.${hmacSign(encoded)}`;
 }
 
 export function verifyAdminToken(token: string): AdminTokenPayload | null {
   try {
     if (!token.startsWith('adm.')) return null;
     const parts = token.split('.');
-    if (parts.length !== 3) return null;
-    const encoded = parts[1];
-    const sig = parts[2];
-    const expected = crypto
-      .createHmac('sha256', ADMIN_SESSION_SECRET)
-      .update(encoded)
-      .digest('base64url');
-    const a = Buffer.from(sig);
-    const b = Buffer.from(expected);
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
-    const decoded = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as AdminTokenPayload;
+    if (parts.length !== 3 || !verifyHmac(parts[1], parts[2])) return null;
+    const decoded = JSON.parse(
+      Buffer.from(parts[1], 'base64url').toString('utf8')
+    ) as AdminTokenPayload;
     if (!decoded?.email || typeof decoded.exp !== 'number' || decoded.exp < Date.now()) {
+      return null;
+    }
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+export function signOwnerToken(payload: Omit<OwnerTokenPayload, 'exp'>): string {
+  const full: OwnerTokenPayload = {
+    ...payload,
+    exp: Date.now() + 24 * 60 * 60 * 1000,
+  };
+  const encoded = Buffer.from(JSON.stringify(full)).toString('base64url');
+  return `own.${encoded}.${hmacSign(encoded)}`;
+}
+
+export function verifyOwnerToken(token: string): OwnerTokenPayload | null {
+  try {
+    if (!token.startsWith('own.')) return null;
+    const parts = token.split('.');
+    if (parts.length !== 3 || !verifyHmac(parts[1], parts[2])) return null;
+    const decoded = JSON.parse(
+      Buffer.from(parts[1], 'base64url').toString('utf8')
+    ) as OwnerTokenPayload;
+    if (
+      !decoded?.email ||
+      decoded.role !== 'owner' ||
+      typeof decoded.exp !== 'number' ||
+      decoded.exp < Date.now()
+    ) {
       return null;
     }
     return decoded;

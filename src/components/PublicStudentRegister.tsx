@@ -30,8 +30,6 @@ export function PublicStudentRegister({ schoolSlug, onNavigateHome }: Props) {
   const [age, setAge] = useState('');
   const [primaryInterestId, setPrimaryInterestId] = useState<number>(0);
   const [additionalIds, setAdditionalIds] = useState<number[]>([]);
-  const [enjoymentNote, setEnjoymentNote] = useState('');
-  const [exploreNote, setExploreNote] = useState('');
   const [aspirations, setAspirations] = useState('');
   const [guardianName, setGuardianName] = useState('');
   const [guardianPhone, setGuardianPhone] = useState('');
@@ -101,8 +99,6 @@ export function PublicStudentRegister({ schoolSlug, onNavigateHome }: Props) {
           age: age ? Number(age) : null,
           primaryInterestId,
           additionalInterestIds: additionalIds.filter((id) => id !== primaryInterestId),
-          enjoymentNote,
-          exploreNote,
           aspirations,
           guardianName,
           guardianPhone,
@@ -126,7 +122,7 @@ export function PublicStudentRegister({ schoolSlug, onNavigateHome }: Props) {
   };
 
   return (
-    <div className="min-h-screen bg-[#F6FAF7] text-[#1E4634] px-4 py-8 sm:py-12">
+    <div className="min-h-screen bg-[#FFFBF2] text-[#1E293B] px-4 py-8 sm:py-12">
       <div className="max-w-2xl mx-auto">
         <div className="flex items-center justify-between mb-8">
           <button
@@ -177,8 +173,6 @@ export function PublicStudentRegister({ schoolSlug, onNavigateHome }: Props) {
                 onClick={() => {
                   setConfirmation(null);
                   setFullName('');
-                  setEnjoymentNote('');
-                  setExploreNote('');
                   setAspirations('');
                   setAdditionalIds([]);
                   setConsentGranted(false);
@@ -304,42 +298,17 @@ export function PublicStudentRegister({ schoolSlug, onNavigateHome }: Props) {
                 </div>
               </div>
 
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-xs font-medium text-[#1E4634] mb-1.5">
-                    What do you enjoy doing most outside regular textbooks?
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={enjoymentNote}
-                    onChange={(e) => setEnjoymentNote(e.target.value)}
-                    placeholder="Drawing, building things, storytelling, observing plants..."
-                    className="w-full px-3.5 py-2.5 bg-[#F1F8F4] border border-[#C8DFD2] rounded-lg text-sm focus:outline-none focus:border-[#3A7D5C]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-[#1E4634] mb-1.5">
-                    What would you love to explore next?
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={exploreNote}
-                    onChange={(e) => setExploreNote(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-[#F1F8F4] border border-[#C8DFD2] rounded-lg text-sm focus:outline-none focus:border-[#3A7D5C]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-[#1E4634] mb-1.5">
-                    A dream or aspiration you are curious about
-                  </label>
-                  <input
-                    type="text"
-                    value={aspirations}
-                    onChange={(e) => setAspirations(e.target.value)}
-                    placeholder="Optional"
-                    className="w-full px-3.5 py-2.5 bg-[#F1F8F4] border border-[#C8DFD2] rounded-lg text-sm focus:outline-none focus:border-[#3A7D5C]"
-                  />
-                </div>
+              <div>
+                <label className="block text-xs font-bold text-[#334155] mb-1.5">
+                  A dream or goal you are curious about (optional)
+                </label>
+                <input
+                  type="text"
+                  value={aspirations}
+                  onChange={(e) => setAspirations(e.target.value)}
+                  placeholder="Optional"
+                  className="w-full px-3.5 py-2.5 bg-[#FFFBEB] border border-[#FDE68A] rounded-xl text-sm focus:outline-none focus:border-[#F59E0B]"
+                />
               </div>
 
               <div className="pt-4 border-t border-[#C8DFD2] space-y-4">

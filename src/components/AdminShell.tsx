@@ -52,8 +52,11 @@ export function AdminShell({
   onVisitPublicSite,
   onOpenPublicRegister,
 }: AdminShellProps) {
-  const [section, setSection] = useState<string>('dashboard');
-  const [selectedSchoolId, setSelectedSchoolId] = useState<number | null>(null);
+  const isSchoolAdmin = profile.role === 'school_coordinator';
+  const [section, setSection] = useState<string>(isSchoolAdmin ? 'schools' : 'dashboard');
+  const [selectedSchoolId, setSelectedSchoolId] = useState<number | null>(
+    isSchoolAdmin ? profile.assignedSchoolId ?? null : null
+  );
   const [showAddSchoolSignal, setShowAddSchoolSignal] = useState(0);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [toast, setToast] = useState('');
@@ -65,7 +68,12 @@ export function AdminShell({
     }, 3500);
   };
 
-  const canWriteSchools = ['super_admin', 'school_coordinator'].includes(profile.role);
+  const canWriteSchools = profile.role === 'super_admin';
+  const visibleSidebarItems = isSchoolAdmin
+    ? SIDEBAR_ITEMS.filter((item) =>
+        ['schools', 'students', 'activities', 'opportunities'].includes(item.id)
+      )
+    : SIDEBAR_ITEMS;
 
   const handleExportCsv = async (type: 'schools' | 'students') => {
     try {
@@ -110,7 +118,7 @@ export function AdminShell({
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-0.5">
-        {SIDEBAR_ITEMS.map((item) => {
+        {visibleSidebarItems.map((item) => {
           const Icon = item.icon;
           const active = section === item.id;
           return (
@@ -124,7 +132,7 @@ export function AdminShell({
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-              <span className="truncate">{item.label}</span>
+              <span className="truncate">{item.id === 'schools' && isSchoolAdmin ? 'My School' : item.label}</span>
             </button>
           );
         })}
@@ -134,9 +142,11 @@ export function AdminShell({
         <div className="px-2">
           <div className="text-xs font-medium text-[#1E4634] truncate">{profile.fullName}</div>
           <div className="text-[11px] text-[#3A7D5C] font-medium truncate">
-            {profile.isMainAdmin
-              ? `Main Admin (Slot ${profile.mainAdminSlot ?? 1} of 2)`
-              : ROLE_LABELS[profile.role] || 'Admin (5)'}
+            {isSchoolAdmin
+              ? `School Admin · ${profile.assignedSchoolName || 'Assigned School'}`
+              : profile.isMainAdmin
+                ? `Main Admin (Slot ${profile.mainAdminSlot ?? 1} of 2)`
+                : ROLE_LABELS[profile.role] || 'Admin'}
           </div>
         </div>
         <div className="flex gap-2">
@@ -189,7 +199,7 @@ export function AdminShell({
               <Menu className="w-5 h-5" />
             </button>
             <div className="text-xs text-[#4B6E5C] truncate">
-              <span>ARVORA.20 Main Admin</span>
+              <span>{isSchoolAdmin ? profile.assignedSchoolName || 'School Admin' : 'ARVORA.20 Admin'}</span>
               <span className="mx-2">/</span>
               <span className="text-[#1E4634] font-medium">{activeLabel}</span>
             </div>

@@ -163,11 +163,34 @@ export function SchoolsModule({
 
   const copyLink = async (url: string) => {
     try {
-      await navigator.clipboard.writeText(url);
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(url);
+      } else {
+        throw new Error('Clipboard API unavailable');
+      }
       setCopied(true);
       onNotify('Registration link copied to clipboard.');
       setTimeout(() => setCopied(false), 2000);
     } catch {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = url;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.left = '-9999px';
+        document.body.appendChild(textarea);
+        textarea.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(textarea);
+        if (ok) {
+          setCopied(true);
+          onNotify('Registration link copied to clipboard.');
+          setTimeout(() => setCopied(false), 2000);
+          return;
+        }
+      } catch {
+        // Fall through to manual prompt message
+      }
       onNotify('Copy failed — please select and copy the URL manually.');
     }
   };

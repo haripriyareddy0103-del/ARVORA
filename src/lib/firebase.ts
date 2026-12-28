@@ -6,19 +6,41 @@ const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const googleAuthProvider = new GoogleAuthProvider();
 
-let inMemoryAdminToken: string | null = null;
+const ADMIN_TOKEN_STORAGE_KEY = 'arvora_admin_session_token';
+
+function readStoredAdminToken(): string | null {
+  try {
+    return sessionStorage.getItem(ADMIN_TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+let inMemoryAdminToken: string | null = readStoredAdminToken();
 
 export function setAdminSessionToken(token: string | null) {
   inMemoryAdminToken = token;
+  try {
+    if (token) {
+      sessionStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, token);
+    } else {
+      sessionStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Safari private mode / restricted storage safe fallback
+  }
 }
 
 export function getAdminSessionToken(): string | null {
+  if (!inMemoryAdminToken) {
+    inMemoryAdminToken = readStoredAdminToken();
+  }
   return inMemoryAdminToken;
 }
 
 export const signInWithGoogle = () => signInWithPopup(auth, googleAuthProvider);
 export const logOut = async () => {
-  inMemoryAdminToken = null;
+  setAdminSessionToken(null);
   try {
     await signOut(auth);
   } catch {
@@ -31,8 +53,9 @@ export async function authFetch(input: string, init: RequestInit = {}): Promise<
   if (typeof init.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  if (inMemoryAdminToken) {
-    headers.set('Authorization', `Bearer ${inMemoryAdminToken}`);
+  const activeToken = getAdminSessionToken();
+  if (activeToken) {
+    headers.set('Authorization', `Bearer ${activeToken}`);
     return fetch(input, { ...init, headers });
   }
   await auth.authStateReady();

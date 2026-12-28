@@ -16,6 +16,7 @@ import type {
   StudentSummaryDTO,
 } from '../types.ts';
 import { ROLE_LABELS } from '../types.ts';
+import { SchoolAdminsPanel } from './SchoolAdminsPanel.tsx';
 
 interface ModuleProps {
   section: string;
@@ -986,6 +987,9 @@ export function ConnectedModules({ section, profile, onNotify, onExportCsv }: Mo
             </div>
           </div>
         </div>
+
+        {/* School Admins (2–3 per visited school) */}
+        <SchoolAdminsPanel isMainAdmin={isMainAdmin} onNotify={onNotify} />
 
         {/* Save Main Admin Slot Modal */}
         {editingMainSlot && (

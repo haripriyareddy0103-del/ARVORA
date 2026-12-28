@@ -16,6 +16,8 @@ export interface AuthRequest extends Request {
   profile?: ProfileRecord;
   isMainAdmin?: boolean;
   mainAdminSlot?: number | null;
+  assignedSchoolId?: number | null;
+  assignedSchoolName?: string | null;
 }
 
 export const STAFF_ROLES = [
@@ -81,9 +83,15 @@ export const requireAuth = async (
         decoded.fullName
       );
       const mainInfo = await resolveMainAdminFlag(decoded.email);
-      req.profile = { ...profile, role: 'super_admin' };
-      req.isMainAdmin = mainInfo.isMain;
-      req.mainAdminSlot = mainInfo.slot;
+      const effectiveRole =
+        decoded.role === 'school_coordinator' ? 'school_coordinator' : 'super_admin';
+      req.profile = { ...profile, role: effectiveRole };
+      req.isMainAdmin = effectiveRole === 'super_admin' && mainInfo.isMain;
+      req.mainAdminSlot = effectiveRole === 'super_admin' ? mainInfo.slot : null;
+      req.assignedSchoolId =
+        effectiveRole === 'school_coordinator' ? decoded.assignedSchoolId ?? null : null;
+      req.assignedSchoolName =
+        effectiveRole === 'school_coordinator' ? decoded.assignedSchoolName ?? null : null;
       next();
       return;
     } catch (err) {

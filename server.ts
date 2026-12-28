@@ -16,6 +16,7 @@ import {
   opportunities,
   publicInquiries,
   resources,
+  schoolAssignments,
   schools,
   schoolVisits,
   studentInterests,
@@ -51,6 +52,7 @@ import {
   safeJsonFromText,
   type GroundedSource,
 } from './src/lib/gemini.ts';
+import { ownerRouter } from './src/server/ownerRoutes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -59,9 +61,11 @@ const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '1mb' }));
 
-// Strict cap: only 5 Main Admins can control ARVORA.20
+// Strict caps: central admins + max 3 school admins per visited school
 const MAX_MAIN_ADMINS = 5;
+const MAX_SCHOOL_ADMINS_PER_SCHOOL = 3;
 const MAIN_ADMIN_ROLES = ['super_admin'] as const;
+const SCHOOL_ADMIN_ROLES = ['super_admin', 'school_coordinator'] as const;
 
 // In-memory HMAC secret for short-lived Student Portal session tokens
 const STUDENT_SESSION_SECRET =
@@ -124,6 +128,9 @@ function csvCell(value: unknown): string {
   const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
   return `"${safe.replace(/"/g, '""')}"`;
 }
+
+// Separate ARVORA Owner Portal API (Supabase-backed; completely independent of Cloud SQL)
+app.use('/api/owner', ownerRouter);
 
 // Lazily seed anonymized sample data on first API call
 app.use('/api', async (_req: Request, res: Response, next: NextFunction) => {
@@ -228,7 +235,7 @@ app.get('/api/public/schools-list', async (_req, res) => {
         state: schools.state,
       })
       .from(schools)
-      .orderBy(schools.name);
+      .orderBy(schools.district, schools.name);
     res.json({ schools: rows });
   } catch (err) {
     console.error('Error fetching schools list:', err);
@@ -317,7 +324,7 @@ const welcomeStudentSignupSchema = z.object({
   email: z.string().trim().email('Please enter a valid email address.').max(160),
   schoolId: z.coerce.number().int().positive('Please pick your school.'),
   grade: z.coerce.number().int().min(5).max(9),
-  primaryInterestId: z.coerce.number().int().positive('Please choose one interest to start.'),
+  primaryInterestId: z.coerce.number().int().positive().nullable().optional(),
   enjoymentNote: z.string().trim().max(400).optional(),
   guardianName: z.string().trim().max(120).optional(),
   consentGranted: z.boolean().refine((v) => v === true, {
@@ -390,7 +397,12 @@ app.post('/api/public/student-login', async (req, res) => {
     const email = parsed.data.email.trim().toLowerCase();
     const code = parsed.data.studentCode.trim().toUpperCase();
     const [found] = await db
-      .select({ id: students.id, studentCode: students.studentCode, email: students.email })
+      .select({
+        id: students.id,
+        studentCode: students.studentCode,
+        email: students.email,
+        status: students.status,
+      })
       .from(students)
       .where(sql`upper(${students.studentCode}) = ${code}`)
       .limit(1);
@@ -398,6 +410,13 @@ app.post('/api/public/student-login', async (req, res) => {
     if (!found || (found.email && found.email.trim().toLowerCase() !== email)) {
       res.status(401).json({
         error: 'Email and Student ID did not match. Please check both or register as a new student.',
+      });
+      return;
+    }
+
+    if (found.status === 'Archived') {
+      res.status(403).json({
+        error: 'This student account is currently suspended. Please contact your school coordinator or ARVORA admin.',
       });
       return;
     }
@@ -987,7 +1006,7 @@ app.post('/api/auth/admin-login', async (req, res) => {
       return;
     }
 
-    // Check the 5 Admins directory
+    // Check the 5 Central Admins OR School Admins (2-3 per visited school)
     const [teamRow] = await db
       .select()
       .from(teamMembers)
@@ -1030,6 +1049,57 @@ app.post('/api/auth/admin-login', async (req, res) => {
       return;
     }
 
+    if (
+      teamRow &&
+      teamRow.role === 'school_coordinator' &&
+      teamRow.accessCode &&
+      safeEqualString(teamRow.accessCode.toUpperCase(), accessId)
+    ) {
+      const [assignment] = await db
+        .select({
+          schoolId: schools.id,
+          schoolName: schools.name,
+        })
+        .from(schoolAssignments)
+        .innerJoin(schools, eq(schoolAssignments.schoolId, schools.id))
+        .where(eq(schoolAssignments.teamMemberId, teamRow.id))
+        .limit(1);
+
+      if (!assignment) {
+        res.status(403).json({
+          error: 'No school is currently assigned to this School Admin account.',
+        });
+        return;
+      }
+
+      const token = signAdminToken({
+        email,
+        fullName: teamRow.fullName,
+        role: 'school_coordinator',
+        isMainAdmin: false,
+        mainAdminSlot: null,
+        assignedSchoolId: assignment.schoolId,
+        assignedSchoolName: assignment.schoolName,
+      });
+      res.json({
+        adminToken: token,
+        profile: {
+          id: teamRow.id,
+          uid: `admin-id:${email}`,
+          email,
+          fullName: teamRow.fullName,
+          role: 'school_coordinator',
+          status: 'Active',
+          avatarUrl: null,
+          isMainAdmin: false,
+          mainAdminSlot: null,
+          assignedSchoolId: assignment.schoolId,
+          assignedSchoolName: assignment.schoolName,
+        },
+      });
+      return;
+    }
+
     res.status(401).json({
       error: 'Email or Admin Access ID did not match an authorized admin account.',
     });
@@ -1051,6 +1121,8 @@ app.get('/api/auth/me', requireAuth, (req: AuthRequest, res) => {
       avatarUrl: req.profile!.avatarUrl,
       isMainAdmin: Boolean(req.isMainAdmin),
       mainAdminSlot: req.mainAdminSlot ?? null,
+      assignedSchoolId: req.assignedSchoolId ?? null,
+      assignedSchoolName: req.assignedSchoolName ?? null,
     },
   });
 });
@@ -1168,7 +1240,7 @@ app.get(
   }
 );
 
-app.get('/api/schools', requireAuth, requireRoles(MAIN_ADMIN_ROLES), async (req, res) => {
+app.get('/api/schools', requireAuth, requireRoles(SCHOOL_ADMIN_ROLES), async (req: AuthRequest, res) => {
   try {
     const list = await listSchools({
       search: typeof req.query['search'] === 'string' ? req.query['search'] : undefined,
@@ -1176,7 +1248,11 @@ app.get('/api/schools', requireAuth, requireRoles(MAIN_ADMIN_ROLES), async (req,
       district: typeof req.query['district'] === 'string' ? req.query['district'] : undefined,
       status: typeof req.query['status'] === 'string' ? req.query['status'] : undefined,
     });
-    res.json({ schools: list });
+    const scoped =
+      req.profile!.role === 'school_coordinator' && req.assignedSchoolId
+        ? list.filter((s) => s.id === req.assignedSchoolId)
+        : list;
+    res.json({ schools: scoped });
   } catch (err) {
     console.error('Schools list error:', err);
     res.status(500).json({ error: 'Unable to load schools directory.' });
@@ -1269,11 +1345,15 @@ app.post('/api/schools', requireAuth, requireRoles(MAIN_ADMIN_ROLES), async (req
   }
 });
 
-app.get('/api/schools/:id', requireAuth, requireRoles(MAIN_ADMIN_ROLES), async (req, res) => {
+app.get('/api/schools/:id', requireAuth, requireRoles(SCHOOL_ADMIN_ROLES), async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params['id']);
     if (!Number.isInteger(id) || id <= 0) {
       res.status(400).json({ error: 'Invalid school ID.' });
+      return;
+    }
+    if (req.profile!.role === 'school_coordinator' && req.assignedSchoolId !== id) {
+      res.status(403).json({ error: 'You can only view your assigned school.' });
       return;
     }
     const detail = await getSchoolProfileDetail(id);
@@ -1428,11 +1508,17 @@ app.get('/api/schools/:id/qr', requireAuth, requireRoles(MAIN_ADMIN_ROLES), asyn
   }
 });
 
-app.get('/api/students', requireAuth, requireRoles(MAIN_ADMIN_ROLES), async (req, res) => {
+app.get('/api/students', requireAuth, requireRoles(SCHOOL_ADMIN_ROLES), async (req: AuthRequest, res) => {
   try {
+    const isSchoolAdmin = req.profile!.role === 'school_coordinator';
+    const scopedSchoolId = isSchoolAdmin
+      ? req.assignedSchoolId ?? -1
+      : req.query['schoolId']
+        ? Number(req.query['schoolId'])
+        : undefined;
     const list = await listStudents({
       search: typeof req.query['search'] === 'string' ? req.query['search'] : undefined,
-      schoolId: req.query['schoolId'] ? Number(req.query['schoolId']) : undefined,
+      schoolId: scopedSchoolId,
       grade: req.query['grade'] ? Number(req.query['grade']) : undefined,
       interestId: req.query['interestId'] ? Number(req.query['interestId']) : undefined,
       status: typeof req.query['status'] === 'string' ? req.query['status'] : undefined,
@@ -1458,15 +1544,20 @@ const adminStudentSchema = z.object({
   consentGranted: z.boolean().default(false),
 });
 
-app.post('/api/students', requireAuth, requireRoles(MAIN_ADMIN_ROLES), async (req: AuthRequest, res) => {
+app.post('/api/students', requireAuth, requireRoles(SCHOOL_ADMIN_ROLES), async (req: AuthRequest, res) => {
   try {
     const parsed = adminStudentSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid student details.' });
       return;
     }
+    const targetSchoolId =
+      req.profile!.role === 'school_coordinator' && req.assignedSchoolId
+        ? req.assignedSchoolId
+        : parsed.data.schoolId;
     const created = await createStudentRecord({
       ...parsed.data,
+      schoolId: targetSchoolId,
       method: 'Admin Registration',
       actorEmail: req.profile!.email,
       actorProfileId: req.profile!.id,
@@ -1478,7 +1569,7 @@ app.post('/api/students', requireAuth, requireRoles(MAIN_ADMIN_ROLES), async (re
   }
 });
 
-app.get('/api/students/:id', requireAuth, requireRoles(MAIN_ADMIN_ROLES), async (req, res) => {
+app.get('/api/students/:id', requireAuth, requireRoles(SCHOOL_ADMIN_ROLES), async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params['id']);
     if (!Number.isInteger(id) || id <= 0) {
@@ -1488,6 +1579,13 @@ app.get('/api/students/:id', requireAuth, requireRoles(MAIN_ADMIN_ROLES), async 
     const detail = await getStudentDetail(id);
     if (!detail) {
       res.status(404).json({ error: 'Student not found.' });
+      return;
+    }
+    if (
+      req.profile!.role === 'school_coordinator' &&
+      detail.student.schoolId !== req.assignedSchoolId
+    ) {
+      res.status(403).json({ error: 'You can only view students from your assigned school.' });
       return;
     }
     res.json(detail);
@@ -1550,13 +1648,157 @@ app.post('/api/interests', requireAuth, requireRoles(MAIN_ADMIN_ROLES), async (r
   }
 });
 
-app.get('/api/modules/overview', requireAuth, requireRoles(MAIN_ADMIN_ROLES), async (_req, res) => {
+app.get('/api/modules/overview', requireAuth, requireRoles(SCHOOL_ADMIN_ROLES), async (_req, res) => {
   try {
     const data = await getModulesOverviewData();
     res.json(data);
   } catch (err) {
     console.error('Modules overview error:', err);
     res.status(500).json({ error: 'Unable to load workspace module data.' });
+  }
+});
+
+// ==================== SCHOOL ADMINS (2–3 PER VISITED SCHOOL) ====================
+app.get('/api/school-admins', requireAuth, requireRoles(MAIN_ADMIN_ROLES), async (_req, res) => {
+  try {
+    const rows = await db
+      .select({
+        id: teamMembers.id,
+        fullName: teamMembers.fullName,
+        email: teamMembers.email,
+        accessCode: teamMembers.accessCode,
+        status: teamMembers.status,
+        schoolId: schools.id,
+        schoolCode: schools.schoolCode,
+        schoolName: schools.name,
+        cityVillage: schools.cityVillage,
+      })
+      .from(schoolAssignments)
+      .innerJoin(teamMembers, eq(schoolAssignments.teamMemberId, teamMembers.id))
+      .innerJoin(schools, eq(schoolAssignments.schoolId, schools.id))
+      .where(eq(teamMembers.role, 'school_coordinator'))
+      .orderBy(schools.name, teamMembers.id);
+
+    res.json({ maxPerSchool: MAX_SCHOOL_ADMINS_PER_SCHOOL, schoolAdmins: rows });
+  } catch (err) {
+    console.error('List school admins error:', err);
+    res.status(500).json({ error: 'Unable to load school admins.' });
+  }
+});
+
+const createSchoolAdminSchema = z.object({
+  schoolId: z.coerce.number().int().positive('Select a school.'),
+  fullName: z.string().trim().min(2, 'Enter the school admin name.').max(120),
+  email: z.string().trim().email('Enter a valid email address.').max(160),
+});
+
+app.post('/api/school-admins', requireAuth, requireMainAdmin, async (req: AuthRequest, res) => {
+  const parsed = createSchoolAdminSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid details.' });
+    return;
+  }
+
+  try {
+    const [school] = await db
+      .select({ id: schools.id, name: schools.name, schoolCode: schools.schoolCode })
+      .from(schools)
+      .where(eq(schools.id, parsed.data.schoolId))
+      .limit(1);
+
+    if (!school) {
+      res.status(404).json({ error: 'Selected school was not found.' });
+      return;
+    }
+
+    const [activeCount] = await db
+      .select({ total: count() })
+      .from(schoolAssignments)
+      .innerJoin(teamMembers, eq(schoolAssignments.teamMemberId, teamMembers.id))
+      .where(
+        and(
+          eq(schoolAssignments.schoolId, school.id),
+          eq(teamMembers.role, 'school_coordinator'),
+          eq(teamMembers.status, 'Active')
+        )
+      );
+
+    if (Number(activeCount?.total ?? 0) >= MAX_SCHOOL_ADMINS_PER_SCHOOL) {
+      res.status(400).json({
+        error: `Each school can have at most ${MAX_SCHOOL_ADMINS_PER_SCHOOL} active school admins.`,
+      });
+      return;
+    }
+
+    const accessCode = `SCH-${school.id}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+
+    const [member] = await db
+      .insert(teamMembers)
+      .values({
+        fullName: parsed.data.fullName,
+        email: parsed.data.email.toLowerCase(),
+        role: 'school_coordinator',
+        accessCode,
+        assignedRegion: school.name,
+        status: 'Active',
+      })
+      .returning();
+
+    await db.insert(schoolAssignments).values({
+      teamMemberId: member.id,
+      schoolId: school.id,
+      assignmentRole: 'School Admin',
+    });
+
+    await logAudit({
+      actorProfileId: req.profile!.id,
+      actorEmail: req.profile!.email,
+      action: 'SCHOOL_ADMIN_ADDED',
+      entityType: 'team_member',
+      entityId: member.id,
+      summary: `Added School Admin ${member.email} for ${school.name}`,
+    });
+
+    res.status(201).json({
+      schoolAdmin: {
+        id: member.id,
+        fullName: member.fullName,
+        email: member.email,
+        accessCode: member.accessCode,
+        status: member.status,
+        schoolId: school.id,
+        schoolCode: school.schoolCode,
+        schoolName: school.name,
+      },
+    });
+  } catch (err) {
+    console.error('Create school admin error:', err);
+    res.status(500).json({ error: 'Could not add school admin (email may already exist).' });
+  }
+});
+
+app.delete('/api/school-admins/:id', requireAuth, requireMainAdmin, async (req: AuthRequest, res) => {
+  const id = Number(req.params['id']);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'Invalid school admin ID.' });
+    return;
+  }
+  try {
+    const [existing] = await db
+      .select()
+      .from(teamMembers)
+      .where(and(eq(teamMembers.id, id), eq(teamMembers.role, 'school_coordinator')))
+      .limit(1);
+    if (!existing) {
+      res.status(404).json({ error: 'School admin not found.' });
+      return;
+    }
+    await db.delete(schoolAssignments).where(eq(schoolAssignments.teamMemberId, id));
+    await db.delete(teamMembers).where(eq(teamMembers.id, id));
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('Delete school admin error:', err);
+    res.status(500).json({ error: 'Unable to remove school admin.' });
   }
 });
 
